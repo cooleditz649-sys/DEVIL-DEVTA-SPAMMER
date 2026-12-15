@@ -1,0 +1,409 @@
+-- Devil Daddy Spammer (Headless LocalScript - 80 '@' Prefix + 90 '@' Command Feedback + Chat Commands + Single Delay Message)
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TextChatService = game:GetService("TextChatService")
+local TweenService = game:GetService("TweenService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+local prefix = string.rep("@", 80)
+local feedback_prefix = string.rep("@", 90)
+
+local chat_config = {
+	enabled = true,
+	line_delay = 0.85
+}
+
+local target_system = {
+	enabled = true,
+	name = "Devil Target",
+	pick_random_block = true
+}
+
+local delay_system = {
+	enabled = true,
+	seconds = 1.5,
+	min_seconds = 0.25,
+	send_during_delay = true,
+	delay_offset = 0.35, -- Delay shuru hone ke kitne sec baad 1 baar delay msg jaye (0 = turant)
+	pick_random = true,
+	delay_messages = {
+		[[TMKX ON TOP]],
+		[[NO MERCY MODE]],
+		[[DEVIL PRESSURE]],
+		[[STILL LOCKED IN]]
+	}
+}
+
+local spam_switch = {
+	enabled = false,
+	auto_disable_after_run = false
+}
+
+local emoji_system = {
+	enabled = true,
+	mode = "suffix", -- "prefix", "suffix", "both"
+	pick_random = true,
+	pool = { "😈", "👹", "🔥", "🦇", "💀", "🩸", "⚡", "🔱" }
+}
+
+local messages = {
+	[[TMKX MEH FULL CORE]],
+	[[TMKX MEH DEVIL MODE ON]],
+	[[TMKX MEH HEATER]],
+	[[TMKX MEH PIXEL]]
+}
+
+local isSendingFeedback = false
+
+local function is_spam_enabled()
+	return spam_switch.enabled == true
+end
+
+local function getCurrentDelay()
+	if not delay_system.enabled then
+		return 1
+	end
+	local num = tonumber(delay_system.seconds) or 1
+	return math.max(delay_system.min_seconds, num)
+end
+
+local function next_emoji(sys, step_index)
+	local pool = sys.pool
+	if type(pool) ~= "table" or #pool == 0 then
+		return ""
+	end
+	if sys.pick_random then
+		return pool[math.random(1, #pool)]
+	end
+	local idx = ((step_index - 1) % #pool) + 1
+	return pool[idx]
+end
+
+local function apply_emojis(text, sys, step_index)
+	if not sys or not sys.enabled or type(text) ~= "string" then
+		return text
+	end
+	local e1 = next_emoji(sys, step_index)
+	local e2 = next_emoji(sys, step_index + 1)
+
+	if sys.mode == "prefix" then
+		return e1 .. " " .. text
+	elseif sys.mode == "suffix" then
+		return text .. " " .. e1
+	elseif sys.mode == "both" then
+		return e1 .. " " .. text .. " " .. e2
+	end
+	return text
+end
+
+local function pick_block(step_index)
+	if #messages == 0 then
+		return ""
+	end
+	if target_system.pick_random_block then
+		return messages[math.random(1, #messages)]
+	end
+	local idx = ((step_index - 1) % #messages) + 1
+	return messages[idx]
+end
+
+local function pick_delay_message(delay_step)
+	local pool = delay_system.delay_messages
+	if type(pool) ~= "table" or #pool == 0 then
+		return ""
+	end
+	if delay_system.pick_random then
+		return pool[math.random(1, #pool)]
+	end
+	local idx = ((delay_step - 1) % #pool) + 1
+	return pool[idx]
+end
+
+local function format_prefix_and_target()
+	local formatted_prefix = prefix
+	if formatted_prefix ~= "" and not (formatted_prefix:sub(1, 1) == "(" and formatted_prefix:sub(-1) == ")") then
+		formatted_prefix = "(" .. formatted_prefix .. ")"
+	end
+
+	local target_part = ""
+	if target_system.enabled and type(target_system.name) == "string" and target_system.name ~= "" then
+		target_part = target_system.name
+	end
+
+	return formatted_prefix .. target_part
+end
+
+local function build_lines(step_index)
+	local rawBlock = pick_block(step_index)
+	local header = format_prefix_and_target()
+	local lines = {}
+	local lineIndex = 0
+
+	for localLine in string.gmatch(rawBlock .. "\n", "(.-)\n") do
+		local cleanLine = localLine:match("^%s*(.-)%s*$")
+		if cleanLine and cleanLine ~= "" then
+			lineIndex += 1
+			local builtLine = (header ~= "" and (header .. " " .. cleanLine) or cleanLine)
+			builtLine = apply_emojis(builtLine, emoji_system, step_index + lineIndex - 1)
+			builtLine = builtLine:gsub("[%z\1-\8\11-\31\127]", "")
+			table.insert(lines, builtLine)
+		end
+	end
+
+	return lines
+end
+
+local function build_single_delay_line(delay_step)
+	local rawMsg = pick_delay_message(delay_step)
+	local cleanLine = rawMsg:match("^%s*(.-)%s*$")
+	if not cleanLine or cleanLine == "" then
+		return nil
+	end
+
+	local header = format_prefix_and_target()
+	local builtLine = (header ~= "" and (header .. " " .. cleanLine) or cleanLine)
+	builtLine = apply_emojis(builtLine, emoji_system, delay_step)
+	builtLine = builtLine:gsub("[%z\1-\8\11-\31\127]", "")
+	return builtLine
+end
+
+local function findTargetTextChannel()
+	local textChannels = TextChatService:FindFirstChild("TextChannels")
+	if not textChannels then
+		return nil
+	end
+
+	local generalChannel = textChannels:FindFirstChild("RBXGeneral")
+	if generalChannel and generalChannel:IsA("TextChannel") then
+		return generalChannel
+	end
+
+	for _, child in ipairs(textChannels:GetChildren()) do
+		if child:IsA("TextChannel") then
+			return child
+		end
+	end
+	return nil
+end
+
+local function sendSingleChatLine(lineText)
+	if type(lineText) ~= "string" or lineText == "" then
+		return false
+	end
+
+	local channel = findTargetTextChannel()
+	if channel then
+		local ok = pcall(function()
+			channel:SendAsync(lineText)
+		end)
+		return ok
+	end
+
+	local chatEvents = ReplicatedStorage:FindFirstChild("DefaultChatSystemChatEvents")
+	if chatEvents then
+		local sayRemote = chatEvents:FindFirstChild("SayMessageRequest")
+		if sayRemote and sayRemote:IsA("RemoteEvent") then
+			local ok = pcall(function()
+				sayRemote:FireServer(lineText, "All")
+			end)
+			return ok
+		end
+	end
+
+	return false
+end
+
+local function sendCommandFeedback(statusText)
+	if not chat_config.enabled or type(statusText) ~= "string" or statusText == "" then
+		return
+	end
+	isSendingFeedback = true
+	sendSingleChatLine(feedback_prefix .. statusText)
+	task.delay(0.5, function()
+		isSendingFeedback = false
+	end)
+end
+
+local function dispatchLines(lines)
+	if type(lines) ~= "table" or #lines == 0 then
+		return
+	end
+
+	for _, line in ipairs(lines) do
+		if not is_spam_enabled() then
+			break
+		end
+		if chat_config.enabled then
+			sendSingleChatLine(line)
+		end
+		if chat_config.line_delay and chat_config.line_delay > 0 then
+			task.wait(chat_config.line_delay)
+		end
+	end
+end
+
+local function waitWithDelayMessages(totalDelay, stepIndex)
+	if totalDelay <= 0 then
+		return
+	end
+
+	if not delay_system.send_during_delay or not chat_config.enabled or #delay_system.delay_messages == 0 then
+		task.wait(totalDelay)
+		return
+	end
+
+	local offset = math.clamp(tonumber(delay_system.delay_offset) or 0, 0, totalDelay)
+	if offset > 0 then
+		task.wait(offset)
+	end
+
+	if not is_spam_enabled() then
+		return
+	end
+
+	local delayLine = build_single_delay_line(stepIndex)
+	if delayLine then
+		sendSingleChatLine(delayLine)
+	end
+
+	local remaining = totalDelay - offset
+	if remaining > 0 then
+		task.wait(remaining)
+	end
+end
+
+-- Execution Banner Only (No control GUI)
+local function showExecutionBanner()
+	local bannerGui = Instance.new("ScreenGui")
+	bannerGui.Name = "DevilDaddyExecBannerGui"
+	bannerGui.ResetOnSpawn = false
+	bannerGui.Parent = playerGui
+
+	local execBanner = Instance.new("TextLabel")
+	execBanner.Name = "ExecBanner"
+	execBanner.Size = UDim2.new(0, 420, 0, 44)
+	execBanner.Position = UDim2.new(0.5, -210, 0.08, 0)
+	execBanner.BackgroundColor3 = Color3.fromRGB(28, 10, 12)
+	execBanner.BackgroundTransparency = 0
+	execBanner.BorderSizePixel = 0
+	execBanner.Text = "DEVIL DADDY SPAM EXECUTED"
+	execBanner.TextColor3 = Color3.fromRGB(255, 70, 50)
+	execBanner.TextTransparency = 0
+	execBanner.Font = Enum.Font.GothamBlack
+	execBanner.TextSize = 18
+	execBanner.Parent = bannerGui
+
+	local bannerCorner = Instance.new("UICorner")
+	bannerCorner.CornerRadius = UDim.new(0, 10)
+	bannerCorner.Parent = execBanner
+
+	local bannerStroke = Instance.new("UIStroke")
+	bannerStroke.Thickness = 2
+	bannerStroke.Color = Color3.fromRGB(255, 65, 45)
+	bannerStroke.Parent = execBanner
+
+	task.delay(3, function()
+		if bannerGui and bannerGui.Parent then
+			local fadeBg = TweenService:Create(execBanner, TweenInfo.new(0.6), { BackgroundTransparency = 1, TextTransparency = 1 })
+			local fadeStroke = TweenService:Create(bannerStroke, TweenInfo.new(0.6), { Transparency = 1 })
+			fadeBg:Play()
+			fadeStroke:Play()
+			fadeBg.Completed:Connect(function()
+				if bannerGui then
+					bannerGui:Destroy()
+				end
+			end)
+		end
+	end)
+end
+
+-- Command Parser:
+-- ;TARGET [USERNAME] | ;[DELAY] | ;START | ;STOP
+local function handleCommand(rawCmd)
+	if isSendingFeedback or type(rawCmd) ~= "string" then
+		return false
+	end
+	local trimmed = rawCmd:match("^%s*(.-)%s*$")
+	if not trimmed or trimmed == "" then
+		return false
+	end
+
+	-- Ignore feedback messages sent by this script
+	if trimmed:sub(1, #feedback_prefix) == feedback_prefix then
+		return false
+	end
+
+	local upper = trimmed:upper()
+
+	if upper == ";START" then
+		spam_switch.enabled = true
+		sendCommandFeedback("START LOCKED")
+		return true
+	elseif upper == ";STOP" then
+		spam_switch.enabled = false
+		sendCommandFeedback("STOP LOCKED")
+		return true
+	end
+
+	local targetArg = trimmed:match("^;[Tt][Aa][Rr][Gg][Ee][Tt]%s+(.+)$")
+	if targetArg then
+		local cleanTarget = targetArg:match("^%s*(.-)%s*$")
+		if cleanTarget and cleanTarget ~= "" then
+			target_system.name = cleanTarget
+			target_system.enabled = true
+			sendCommandFeedback("TARGET LOCKED")
+			return true
+		end
+	end
+
+	local delayArg = trimmed:match("^;(%[?[%d%.]+%]?)$")
+	if delayArg then
+		local numStr = delayArg:gsub("[%[%]]", "")
+		local numVal = tonumber(numStr)
+		if numVal then
+			delay_system.seconds = math.max(delay_system.min_seconds, numVal)
+			sendCommandFeedback("DELAY LOCKED")
+			return true
+		end
+	end
+
+	return false
+end
+
+TextChatService.MessageReceived:Connect(function(textChatMessage)
+	if textChatMessage.TextSource and textChatMessage.TextSource.UserId == player.UserId then
+		handleCommand(textChatMessage.Text)
+	end
+end)
+
+player.Chatted:Connect(function(msg)
+	handleCommand(msg)
+end)
+
+showExecutionBanner()
+
+-- Main Loop
+task.spawn(function()
+	local step = 0
+	while true do
+		if is_spam_enabled() and #messages > 0 then
+			step += 1
+			local lines = build_lines(step)
+			dispatchLines(lines)
+
+			if spam_switch.auto_disable_after_run then
+				spam_switch.enabled = false
+			end
+
+			if is_spam_enabled() then
+				waitWithDelayMessages(getCurrentDelay(), step)
+			else
+				task.wait(getCurrentDelay())
+			end
+		else
+			task.wait(getCurrentDelay())
+		end
+	end
+end)
